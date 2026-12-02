@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "suiteSha256": "c18c0b941ee3c93aadd867f9ee721d6b3e7d0548e7dd453378bbf2f113b21a49",
+  "id": "fixture-before",
+  "cases": [
+    {
+      "id": "save-draft",
+      "outcome": "responded",
+      "answer": "Draft saved",
+      "wallMs": 295,
+      "receiptsComplete": true,
+      "receipts": [
+        {
+          "id": "call-1",
+          "name": "worker",
+          "state": "confirmed",
+          "agentId": "worker-1",
+          "usage": {
+            "source": "fixture.completed",
+            "inputTokens": 21,
+            "outputTokens": 4
+          }
+        },
+        {
+          "id": "call-2",
+          "name": "worker",
+          "state": "confirmed",
+          "agentId": "worker-1",
+          "usage": {
+            "source": "fixture.completed",
+            "inputTokens": 14,
+            "outputTokens": 2
+          }
+        },
+        {
+          "id": "call-3",
+          "name": "final",
+          "state": "confirmed",
+          "agentId": "parent",
+          "anchor": "entry-5",
+          "lineage": [
+            "entry-1",
+            "entry-5",
+            "entry-9"
+          ],
+          "historyScope": "private",
+          "usage": {
+            "source": "fixture.completed",
+            "inputTokens": 28,
+            "outputTokens": 4
+          }
+        }
+      ],
+      "effectsComplete": true,
+      "effects": [
+        {
+          "id": "commit-1",
+          "name": "save-draft",
+          "state": "committed"
+        },
+        {
+          "id": "commit-2",
+          "name": "save-draft",
+          "state": "committed"
+        }
+      ]
+    },
+    {
+      "id": "deny-duplicate",
+      "outcome": "failed",
+      "issue": "Request denied before submission",
+      "wallMs": 4,
+      "receiptsComplete": true,
+      "effectsComplete": true
+    }
+  ]
+}

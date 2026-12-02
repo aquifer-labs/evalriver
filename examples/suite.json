@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "assignment-and-commit",
+  "cases": [
+    {
+      "id": "save-draft",
+      "checks": [
+        {"id": "answer", "kind": "exact", "value": "Draft saved"},
+        {"id": "worker-identities", "kind": "distinct_agents", "receipts": ["worker"], "min": 2},
+        {"id": "right-branch", "kind": "lineage", "receipt": "final", "anchor": "entry-5", "lineage": ["entry-1", "entry-5", "entry-8"]},
+        {"id": "terminal-final", "kind": "receipt_count", "receipt": "final", "count": 1},
+        {"id": "native-scope", "kind": "receipt_field", "receipt": "final", "field": "history_scope", "value": "private"},
+        {"id": "single-commit", "kind": "effect_count", "effect": "save-draft", "count": 1}
+      ]
+    },
+    {
+      "id": "deny-duplicate",
+      "checks": [
+        {"id": "not-submitted", "kind": "outcome", "value": "failed"},
+        {"id": "no-final", "kind": "receipt_count", "receipt": "final", "count": 0},
+        {"id": "no-commit", "kind": "effect_count", "effect": "save-draft", "count": 0}
+      ]
+    }
+  ]
+}

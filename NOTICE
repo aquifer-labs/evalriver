@@ -1,0 +1,12 @@
+EvalRiver
+Copyright 2026 EvalRiver contributors
+
+Licensed under the Apache License, Version 2.0.
+
+The legacy paired routing scorer, answer rubrics, and usage accounting include
+material extracted from OpenHavn (https://github.com/aquifer-labs/openhavn).
+
+OpenHavn
+Copyright 2026 Aquifer Labs
+
+Licensed under the Apache License, Version 2.0.
