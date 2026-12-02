@@ -1,6 +1,6 @@
 # EvalRiver
 
-EvalRiver evaluates agent runs from frozen checks and recorded observations. It scores the answer and can independently check which agent acted, which input branch it used, and whether a downstream effect happened exactly once. EvalRiver runs offline and neither dispatches agents nor asks a model to judge their work.
+EvalRiver evaluates agent runs from frozen checks and recorded observations. It scores the answer and can independently check which agent acted, which input branch it used, and whether a downstream effect happened exactly once. EvalRiver runs offline and neither dispatches agents nor asks a model to judge their work. Use it as a local regression verifier when your harness already records durable receipts and downstream effects.
 
 ## Run the example
 
@@ -9,6 +9,7 @@ cargo build --locked --release
 target/release/evalriver digest examples/suite.json
 target/release/evalriver score examples/suite.json examples/after.json
 target/release/evalriver compare examples/suite.json examples/before.json examples/after.json
+target/release/evalriver trials examples/suite.json examples/before.json examples/after.json
 ```
 
 The included synthetic pair has the same correct final answer in both recordings. The before recording reused one worker identity, included a wrong branch entry and committed the effect twice. The second case expects a denied submission with no provider call or effect. A valid report exits successfully even when cases fail. A CLI input or file error exits unsuccessfully.
@@ -63,9 +64,17 @@ Set `receiptsComplete` and `effectsComplete` only when all applicable observatio
 ### Read the report
 
 - Each case reports the observed terminal outcome and the status of each named check. A case is accepted when every check and any required input digest pass. Missing cases stay in the denominator. The paired report distinguishes evidenced regressions and improvements from incomplete evidence, unmatched cases, and changed inputs.
+- With two or more separately recorded attempts, `trials` reports per-case pass, fail, missing and ambiguous counts. Acceptance in every attempt is false after a known failure and unknown until every other attempt is judged. Acceptance at least once is true after an observed pass and unknown if only failures and incomplete attempts remain. Check the known-case denominators and judged coverage with both counts. Inconsistent input hashes or a one-sided hash make the aggregate for that case unknown. Two unpinned inputs leave equivalence to your benchmark setup.
+- A repeated trace ID or identical case observations cannot add a trial, even if a copy is renamed. Distinct recordings alone do not establish statistical independence. A small or curated set gives descriptive counts.
 - Wall times are end-to-end milliseconds from the recorder. P50 and p95 use nearest rank over measured cases, including failures. Read `wallMsObservations` with these percentiles. Pairwise deltas require elapsed times in both recordings and consistent input evidence.
 - Every attributable submitted, possibly submitted, or unobserved call is part of accounting. Terminal token usage carries its source and may include `cacheReadInputTokens`, `cacheWriteInputTokens` and `estimatedCostUsd`. Cached input is already included in `inputTokens`. Only measured integer `billedUsdMicros` populate actual billing, including explicit zero. Estimates remain separate. Per-accepted totals require full case and call coverage for that measurement and at least one accepted case. Native subscription tokens alone give no billing measurement.
 
 ## Embed the library
 
-The Rust functions `evalriver::score` and `evalriver::compare` take bytes and return a deterministic JSON value. `Trace`, `TraceCase`, `Receipt`, and `Effect` are serializable types for adapters. `legacy` provides scoring compatibility for OpenHavn's earlier paired routing records.
+The Rust functions `evalriver::score`, `evalriver::compare` and `evalriver::trials` take bytes and return a deterministic JSON value. `Trace`, `TraceCase`, `Receipt`, and `Effect` are serializable types for adapters. `legacy` provides scoring compatibility for OpenHavn's earlier paired routing records.
+
+## Related work
+
+- Inspect AI supports scoring saved runs separately from generation. [Inspect scoring workflow](https://inspect.aisi.org.uk/scoring-workflow.html)
+- Harbor’s Agent Trajectory Interchange Format carries full interaction histories for inspection and reuse. [Harbor ATIF](https://docs.harborframework.com/agents/atif)
+- Anthropic discusses measuring success at least once and consistent success across repeated attempts. [Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)

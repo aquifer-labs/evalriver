@@ -589,12 +589,74 @@ struct CaseReport<'a> {
 }
 
 impl CaseReport<'_> {
-    fn judged(&self) -> bool {
-        self.accepted
-            || self
-                .checks
+    fn verdict(&self) -> Status {
+        if self.accepted {
+            return Status::Pass;
+        }
+        match self.input.as_ref().map(|input| input.status) {
+            Some(Status::Missing) => return Status::Missing,
+            Some(Status::Fail) => return Status::Ambiguous,
+            _ => {}
+        }
+        let has = |status| {
+            self.checks
                 .iter()
-                .any(|check| check.finding.status == Status::Fail)
+                .any(|check| check.finding.status == status)
+        };
+        if has(Status::Fail) {
+            Status::Fail
+        } else if has(Status::Ambiguous) {
+            Status::Ambiguous
+        } else {
+            Status::Missing
+        }
+    }
+
+    fn judged(&self) -> bool {
+        matches!(self.verdict(), Status::Pass | Status::Fail)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum InputMatch {
+    Matched,
+    Unpinned,
+    Unverified,
+    Mismatch,
+}
+
+impl InputMatch {
+    fn comparable(self) -> bool {
+        matches!(self, Self::Matched | Self::Unpinned)
+    }
+}
+
+fn input_match<'a, 'b>(rows: impl IntoIterator<Item = &'a CaseReport<'b>>) -> InputMatch
+where
+    'b: 'a,
+{
+    let mut digest = None;
+    let mut incomplete = false;
+    let mut missing_pin = false;
+    for row in rows {
+        match row.input.as_ref().map(|input| input.status) {
+            Some(Status::Fail) => return InputMatch::Mismatch,
+            Some(Status::Missing) => missing_pin = true,
+            _ => {}
+        }
+        match row.recorded_input_sha256 {
+            Some(observed) if digest.is_some_and(|known| known != observed) => {
+                return InputMatch::Mismatch;
+            }
+            Some(observed) => digest = Some(observed),
+            None => incomplete = true,
+        }
+    }
+    match (missing_pin, digest, incomplete) {
+        (true, _, _) | (false, Some(_), true) => InputMatch::Unverified,
+        (false, Some(_), false) => InputMatch::Matched,
+        (false, None, _) => InputMatch::Unpinned,
     }
 }
 
@@ -793,22 +855,10 @@ pub fn compare(suite_bytes: &[u8], before_bytes: &[u8], after_bytes: &[u8]) -> R
     let mut incomplete = 0;
     let mut cases = Vec::new();
     for (before, after) in left.cases.iter().zip(&right.cases) {
-        let different_inputs = [before, after].iter().any(|row| {
-            row.input
-                .as_ref()
-                .is_some_and(|input| input.status == Status::Fail)
-        }) || before
-            .recorded_input_sha256
-            .zip(after.recorded_input_sha256)
-            .is_some_and(|(before, after)| before != after);
-        let missing_input = [before, after].iter().any(|row| {
-            row.input
-                .as_ref()
-                .is_some_and(|input| input.status == Status::Missing)
-        });
-        let comparable = !different_inputs && !missing_input;
+        let input = input_match([before, after]);
+        let comparable = input.comparable();
         let transition = match (
-            different_inputs,
+            input == InputMatch::Mismatch,
             before.recorded && after.recorded,
             comparable && before.judged() && after.judged(),
             before.accepted,
@@ -851,6 +901,7 @@ pub fn compare(suite_bytes: &[u8], before_bytes: &[u8], after_bytes: &[u8]) -> R
         cases.push(json!({
             "id": before.id,
             "transition": transition,
+            "inputMatch": input,
             "wallDeltaMs": wall_delta,
             "before": before,
             "after": after,
@@ -863,6 +914,130 @@ pub fn compare(suite_bytes: &[u8], before_bytes: &[u8], after_bytes: &[u8]) -> R
         "before": { "traceId": before.id, "summary": left.summary },
         "after": { "traceId": after.id, "summary": right.summary },
         "paired": { "improved": improved, "regressed": regressed, "bothAccepted": both_accepted, "neitherAccepted": neither_accepted, "unmatched": unmatched, "incomplete": incomplete, "inputMismatches": input_mismatches },
+        "cases": cases,
+    })))
+}
+
+/// Summarize separate recordings over the same frozen suite. A repeated trace ID or
+/// repeated case observations under a new ID cannot count as a fresh trial.
+pub fn trials(suite_bytes: &[u8], trace_bytes: &[impl AsRef<[u8]>]) -> Result<Value> {
+    ensure!(
+        trace_bytes.len() >= 2,
+        "trials require at least two recordings"
+    );
+    let hash = sha256(suite_bytes);
+    let suite = suite(suite_bytes)?;
+    let traces: Vec<_> = trace_bytes
+        .iter()
+        .map(|bytes| trace(bytes.as_ref(), &hash))
+        .collect::<Result<_>>()?;
+
+    let mut ids = BTreeSet::new();
+    let mut observations = BTreeMap::new();
+    let mut reports = Vec::new();
+    for trace in &traces {
+        ensure!(
+            ids.insert(trace.id.as_str()),
+            "duplicate trace ID {}; supply separately recorded trials",
+            trace.id
+        );
+        let cases: BTreeMap<_, _> = trace.cases.iter().map(|case| (&case.id, case)).collect();
+        let mut evidence = canonical(serde_json::to_value(cases)?);
+        if let Some(cases) = evidence.as_object_mut() {
+            for case in cases.values_mut() {
+                for field in ["receipts", "effects"] {
+                    if let Some(rows) = case[field].as_array_mut() {
+                        rows.sort_by_cached_key(Value::to_string);
+                    }
+                }
+            }
+        }
+        let fingerprint = sha256(&serde_json::to_vec(&evidence)?);
+        if let Some(previous) = observations.insert(fingerprint, &trace.id) {
+            anyhow::bail!(
+                "traces {previous} and {} have identical case observations",
+                trace.id
+            );
+        }
+        reports.push(score_run(&suite, trace)?);
+    }
+
+    let mut totals = Coverage::default();
+    let mut every_count = 0;
+    let mut once_count = 0;
+    let mut known_every = 0;
+    let mut known_once = 0;
+    let mut mismatched_inputs = 0;
+    let mut unverified_inputs = 0;
+    let mut cases = Vec::new();
+    let n = traces.len();
+    for (index, case) in suite.cases.iter().enumerate() {
+        let rows: Vec<_> = reports.iter().map(|report| &report.cases[index]).collect();
+        let input = input_match(rows.iter().copied());
+        mismatched_inputs += usize::from(input == InputMatch::Mismatch);
+        unverified_inputs += usize::from(input == InputMatch::Unverified);
+        let mut counts = Coverage::default();
+        let attempts: Vec<_> = traces
+            .iter()
+            .zip(rows)
+            .map(|(trace, row)| {
+                let status = row.verdict();
+                counts.add(status);
+                totals.add(status);
+                json!({"traceId": trace.id, "status": status, "result": row})
+            })
+            .collect();
+
+        let every = if !input.comparable() {
+            None
+        } else if counts.fail > 0 {
+            Some(false)
+        } else {
+            (counts.pass == n).then_some(true)
+        };
+        let once = if !input.comparable() {
+            None
+        } else if counts.pass > 0 {
+            Some(true)
+        } else {
+            (counts.fail == n).then_some(false)
+        };
+        every_count += usize::from(every == Some(true));
+        once_count += usize::from(once == Some(true));
+        known_every += usize::from(every.is_some());
+        known_once += usize::from(once.is_some());
+        cases.push(json!({
+            "id": case.id,
+            "inputMatch": input,
+            "counts": counts,
+            "judgedCoverage": (counts.pass + counts.fail) as f64 / n as f64,
+            "acceptedEveryAttempt": every,
+            "acceptedAtLeastOnce": once,
+            "attempts": attempts,
+        }));
+    }
+    let per_trace: Vec<_> = traces
+        .iter()
+        .zip(reports)
+        .map(|(trace, report)| json!({"traceId": trace.id, "summary": report.summary}))
+        .collect();
+    Ok(canonical(json!({
+        "schemaVersion": SCHEMA_VERSION,
+        "suiteId": suite.id,
+        "suiteSha256": hash,
+        "summary": {
+            "trials": n,
+            "cases": suite.cases.len(),
+            "counts": totals,
+            "judgedCoverage": (totals.pass + totals.fail) as f64 / n as f64 / suite.cases.len() as f64,
+            "acceptedEveryAttempt": every_count,
+            "knownEveryAttemptCases": known_every,
+            "acceptedAtLeastOnce": once_count,
+            "knownAtLeastOnceCases": known_once,
+            "inputMismatchCases": mismatched_inputs,
+            "inputUnverifiedCases": unverified_inputs,
+        },
+        "traces": per_trace,
         "cases": cases,
     })))
 }

@@ -10,6 +10,7 @@ mod rubric;
 pub use accounting::{CallState, Outcome, TokenUsage};
 pub use portable::{
     Effect, EffectState, IssueKind, Receipt, SCHEMA_VERSION, Trace, TraceCase, compare, score,
+    trials,
 };
 
 use sha2::{Digest, Sha256};

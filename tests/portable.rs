@@ -116,3 +116,89 @@ fn pinned_inputs_and_requested_observed_model_fields_are_independent() -> Result
     );
     Ok(())
 }
+
+#[test]
+fn repeated_trials_report_observed_success_without_hiding_failed_or_missing_attempts() -> Result<()>
+{
+    let mut partial: Value = serde_json::from_slice(AFTER)?;
+    partial["id"] = json!("interrupted");
+    let cases = partial["cases"].as_array_mut().unwrap();
+    cases.truncate(1);
+    cases[0]["outcome"] = json!("uncertain");
+    cases[0]["answer"] = Value::Null;
+    cases[0]["receipts"][2]["state"] = json!("possibly_submitted");
+    cases[0]["receipts"][2]["usage"] = Value::Null;
+    let partial = serde_json::to_vec(&partial)?;
+    let report = evalriver::trials(SUITE, &[BEFORE, AFTER, &partial])?;
+
+    assert_eq!(report["summary"]["trials"], 3);
+    assert_eq!(
+        report["summary"]["counts"],
+        json!({"pass":3,"fail":1,"missing":1,"ambiguous":1})
+    );
+    assert_eq!(report["summary"]["judgedCoverage"], 4.0 / 6.0);
+    assert_eq!(report["summary"]["acceptedEveryAttempt"], 0);
+    assert_eq!(report["summary"]["knownEveryAttemptCases"], 1);
+    assert_eq!(report["summary"]["acceptedAtLeastOnce"], 2);
+    assert_eq!(report["cases"][0]["acceptedEveryAttempt"], false);
+    assert_eq!(report["cases"][1]["acceptedEveryAttempt"], Value::Null);
+    assert_eq!(report["cases"][1]["attempts"][2]["status"], "missing");
+    assert_eq!(report["traces"][2]["summary"]["tokenCoverage"], 2.0 / 3.0);
+
+    let complete = evalriver::trials(SUITE, &[BEFORE, AFTER])?;
+    assert_eq!(complete["cases"][1]["acceptedEveryAttempt"], true);
+    assert_eq!(complete["summary"]["acceptedEveryAttempt"], 1);
+    Ok(())
+}
+
+#[test]
+fn duplicate_trace_id_or_identical_evidence_does_not_count_as_another_trial() -> Result<()> {
+    let same_id = evalriver::trials(SUITE, &[AFTER, AFTER]).unwrap_err();
+    assert!(same_id.to_string().contains("duplicate trace ID"));
+
+    let mut duplicate: Value = serde_json::from_slice(AFTER)?;
+    duplicate["cases"][0]["wallMs"] = json!(17);
+    let same_id = evalriver::trials(SUITE, &[AFTER, &serde_json::to_vec(&duplicate)?]).unwrap_err();
+    assert!(same_id.to_string().contains("duplicate trace ID"));
+
+    let mut renamed: Value = serde_json::from_slice(AFTER)?;
+    renamed["id"] = json!("copy");
+    renamed["cases"][0]["receipts"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    renamed["cases"].as_array_mut().unwrap().reverse();
+    let same_evidence =
+        evalriver::trials(SUITE, &[AFTER, &serde_json::to_vec(&renamed)?]).unwrap_err();
+    assert!(
+        same_evidence
+            .to_string()
+            .contains("identical case observations")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_one_sided_observed_input_digest_cannot_verify_equal_inputs() -> Result<()> {
+    let mut known: Value = serde_json::from_slice(AFTER)?;
+    known["cases"][0]["inputSha256"] = json!("a".repeat(64));
+    let known_bytes = serde_json::to_vec(&known)?;
+    let pair = evalriver::compare(SUITE, BEFORE, &known_bytes)?;
+    assert_eq!(pair["paired"]["improved"], 0);
+    assert_eq!(pair["paired"]["incomplete"], 1);
+    assert_eq!(pair["cases"][0]["inputMatch"], "unverified");
+    assert_eq!(pair["cases"][0]["wallDeltaMs"], Value::Null);
+
+    let repeats = evalriver::trials(SUITE, &[BEFORE, &known_bytes])?;
+    assert_eq!(repeats["summary"]["inputUnverifiedCases"], 1);
+    assert_eq!(repeats["summary"]["acceptedAtLeastOnce"], 1);
+    assert_eq!(repeats["cases"][0]["acceptedAtLeastOnce"], Value::Null);
+
+    let mut other: Value = serde_json::from_slice(BEFORE)?;
+    other["cases"][0]["inputSha256"] = json!("b".repeat(64));
+    let repeats = evalriver::trials(SUITE, &[&serde_json::to_vec(&other)?, &known_bytes])?;
+    assert_eq!(repeats["summary"]["inputMismatchCases"], 1);
+    assert_eq!(repeats["cases"][0]["inputMatch"], "mismatch");
+    assert_eq!(repeats["cases"][0]["acceptedEveryAttempt"], Value::Null);
+    Ok(())
+}
