@@ -16,6 +16,7 @@ pub use portable::{
 use sha2::{Digest, Sha256};
 
 /// SHA-256 of exact file bytes, in lower-case hexadecimal.
+#[optimize(speed)]
 pub fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }

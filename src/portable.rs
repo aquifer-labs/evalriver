@@ -532,6 +532,7 @@ fn compare_field(observed: Option<&str>, expected: &str) -> Finding {
     )
 }
 
+#[optimize(speed)]
 fn evaluate(rule: &Rule, observations: &Observations<'_>) -> Finding {
     match rule {
         Rule::Answer(rubric) => match (&observations.case.outcome, &observations.case.answer) {
@@ -665,6 +666,7 @@ struct Report<'a> {
     cases: Vec<CaseReport<'a>>,
 }
 
+#[optimize(speed)]
 fn score_run<'a>(suite: &'a Suite, trace: &'a Trace) -> Result<Report<'a>> {
     let recorded: BTreeMap<_, _> = trace
         .cases
@@ -783,10 +785,10 @@ fn score_run<'a>(suite: &'a Suite, trace: &'a Trace) -> Result<Report<'a>> {
     };
     let n = cases.len();
     let calls = accounting.denominator();
-    let coverage_rate = |observed| (calls > 0).then(|| observed as f64 / calls as f64);
+    let coverage_rate = |observed| (calls > 0).then_some(observed as f64 / calls as f64);
     let per_accepted = |receipts, numerator| {
         (accepted > 0 && complete_receipts == n && receipts == calls)
-            .then(|| numerator / accepted as f64)
+            .then_some(numerator / accepted as f64)
     };
     let summary = json!({
         "cases": n,

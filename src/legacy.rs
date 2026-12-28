@@ -253,16 +253,16 @@ impl Summary {
     }
 
     fn tokens_per_accepted(&self) -> Option<f64> {
-        (self.accepted > 0 && self.usage.token_receipts == self.usage.denominator()).then(|| {
+        (self.accepted > 0 && self.usage.token_receipts == self.usage.denominator()).then_some(
             (self.usage.reported_input_tokens as f64 + self.usage.reported_output_tokens as f64)
-                / self.accepted as f64
-        })
+                / self.accepted as f64,
+        )
     }
 
     fn billed_usd_per_accepted(&self) -> Option<f64> {
-        (self.accepted > 0 && self.usage.billed_receipts == self.usage.denominator()).then(|| {
-            self.usage.reported_billed_usd_micros as f64 / 1_000_000.0 / self.accepted as f64
-        })
+        (self.accepted > 0 && self.usage.billed_receipts == self.usage.denominator()).then_some(
+            self.usage.reported_billed_usd_micros as f64 / 1_000_000.0 / self.accepted as f64,
+        )
     }
 
     fn report(mut self) -> Value {
@@ -280,7 +280,7 @@ impl Summary {
             "uncertain": self.uncertain,
             "retries": self.retries,
             "accountingCalls": accounting_calls,
-            "tokenCoverage": (accounting_calls > 0).then(|| self.usage.token_receipts as f64 / accounting_calls as f64),
+            "tokenCoverage": (accounting_calls > 0).then_some(self.usage.token_receipts as f64 / accounting_calls as f64),
             "p50WallMs": quantile(50),
             "p95WallMs": quantile(95),
             "tokensPerAccepted": self.tokens_per_accepted(),

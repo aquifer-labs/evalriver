@@ -21,6 +21,7 @@ pub(crate) enum Rubric {
 }
 
 impl Rubric {
+    #[optimize(speed)]
     pub(crate) fn passes(&self, answer: &str) -> bool {
         match self {
             Self::Exact { value } => answer.trim() == value,
@@ -56,6 +57,7 @@ impl Rubric {
     }
 }
 
+#[optimize(speed)]
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
     let bytes = text.as_bytes();
     text.char_indices()
